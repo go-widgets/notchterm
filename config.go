@@ -31,20 +31,28 @@ func DefaultConfig() Config {
 // not name yet (a Quake console's key).
 const keyGrave hotkey.Key = 0x32
 
+// parseCombo is hotkey.ParseCombo, a seam so a test can count the calls.
+var parseCombo = hotkey.ParseCombo
+
 // ParseHotkey reads a combination like hotkey.ParseCombo, and also accepts
 // the grave key ("`", "grave", "backtick") after a "+".
 func ParseHotkey(s string) (hotkey.Combo, error) {
-	if i := strings.LastIndex(s, "+"); i >= 0 {
-		switch strings.ToLower(strings.TrimSpace(s[i+1:])) {
-		case "`", "grave", "backtick":
-			m, err := hotkey.ParseModifier(s[:i])
-			if err != nil {
-				return hotkey.Combo{}, err
-			}
-			return hotkey.Combo{Key: keyGrave, Mods: m}, nil
-		}
+	if c, err := parseCombo(s); err == nil {
+		return c, nil
 	}
-	return hotkey.ParseCombo(s)
+	i := strings.LastIndex(s, "+")
+	if i < 0 {
+		return parseCombo(s)
+	}
+	switch strings.ToLower(strings.TrimSpace(s[i+1:])) {
+	case "`", "grave", "backtick":
+		m, err := hotkey.ParseModifier(s[:i])
+		if err != nil {
+			return hotkey.Combo{}, err
+		}
+		return hotkey.Combo{Key: keyGrave, Mods: m}, nil
+	}
+	return parseCombo(s)
 }
 
 // Validate refuses a configuration the app cannot honour, naming the field.
