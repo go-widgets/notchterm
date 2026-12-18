@@ -58,6 +58,25 @@ func NewSession(argv, env []string, cols, rows int, onData func()) (*Session, er
 		return nil, err
 	}
 	s := &Session{term: term, master: master, cmd: cmd, done: make(chan struct{}), onData: onData}
+	// Answers to the stream's queries (DA1, DSR...) are queued and written by
+	// a goroutine: the callback runs inside Write and must never block.
+	replies := make(chan []byte, replyQueue)
+	term.SetReply(func(b []byte) {
+		select {
+		case replies <- append([]byte(nil), b...):
+		default: // a flood of queries: drop, never stall the parser
+		}
+	})
+	go func() {
+		for {
+			select {
+			case b := <-replies:
+				master.Write(b)
+			case <-s.done:
+				return
+			}
+		}
+	}()
 	go s.pump()
 	go func() { cmd.Wait() }()
 	return s, nil
@@ -101,6 +120,45 @@ func (s *Session) Resize(cols, rows int) error {
 		return errSize
 	}
 	return setWinsize(s.master, cols, rows)
+}
+
+// replyQueue bounds the answers waiting to be written to the shell.
+const replyQueue = 64
+
+// View runs f on the model under the session's lock; f must not keep the
+// Term or call the session.
+func (s *Session) View(f func(t *vt.Term)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f(s.term)
+}
+
+// SendKey writes the encoding of a non-text key (nothing if it has none).
+func (s *Session) SendKey(k vt.Key, m vt.Mod) error {
+	s.mu.Lock()
+	b := s.term.EncodeKey(k, m)
+	s.mu.Unlock()
+	return s.writeAll(b)
+}
+
+// SendText writes the encoding of the typed character r.
+func (s *Session) SendText(r rune, m vt.Mod) error { return s.writeAll(vt.EncodeText(r, m)) }
+
+// Paste writes text the way the model wants pasted text: filtered, bracketed
+// when the program asked for it.
+func (s *Session) Paste(text []byte) error {
+	s.mu.Lock()
+	b := s.term.EncodePaste(text)
+	s.mu.Unlock()
+	return s.writeAll(b)
+}
+
+func (s *Session) writeAll(b []byte) error {
+	if len(b) == 0 {
+		return nil
+	}
+	_, err := s.master.Write(b)
+	return err
 }
 
 // Row returns row y of the model as text (trailing blanks trimmed).
