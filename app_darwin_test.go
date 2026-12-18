@@ -346,6 +346,15 @@ func TestMainScreenChoice(t *testing.T) {
 	}
 }
 
+func TestMainScreenWithNoScreenIsErrNoScreen(t *testing.T) {
+	old := listScreens
+	defer func() { listScreens = old }()
+	listScreens = func() ([]notch.Screen, error) { return nil, nil }
+	if _, err := mainScreen(); !errors.Is(err, notch.ErrNoScreen) {
+		t.Fatalf("got %v", err)
+	}
+}
+
 func TestToggleSurvivesAScreenReadFailure(t *testing.T) {
 	a := newTestApp(t, testConfig())
 	old := listScreens
@@ -488,8 +497,9 @@ func TestRunStopsBeforeTheHotKeyOnARefusal(t *testing.T) {
 	bad.Hotkey = "nonsense+"
 	var err error
 	onMain(t, func() { err = Run(bad, nil) })
-	if err == nil || registered {
-		t.Fatalf("a bad hot key went on: %v, registered %v", err, registered)
+	_, want := ParseHotkey(bad.Hotkey)
+	if want == nil || err == nil || err.Error() != want.Error() || registered {
+		t.Fatalf("a bad hot key went on: %v (want %v), registered %v", err, want, registered)
 	}
 	noShell := testConfig()
 	noShell.Shell = "/nonexistent/shell"

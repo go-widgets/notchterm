@@ -310,10 +310,10 @@ func mainScreen() (notch.Screen, error) {
 			return s, nil
 		}
 	}
-	if len(ss) == 0 {
-		return notch.Screen{}, notch.ErrNoScreen
+	if len(ss) > 0 {
+		return ss[0], nil
 	}
-	return ss[0], nil
+	return notch.Screen{}, notch.ErrNoScreen
 }
 
 // frameOf converts a top-left geometry to an AppKit bottom-left frame.
