@@ -6,8 +6,10 @@
 //
 //	mkdmg --exe notchterm-arm64 --version v0.2.0 --out dist/Notchterm-v0.2.0-arm64.dmg
 //
-// The executable is signed ad hoc by the Go linker on arm64 (there is no
-// Developer ID); the bundle itself carries no seal.
+// With --sign (macOS only) the bundle is sealed with an ad-hoc signature,
+// there being no Developer ID; without it the bundle carries only the Go
+// linker's signature on the executable and no seal, which is what the
+// pure-Go tests build.
 package main
 
 import (
@@ -37,6 +39,12 @@ var epoch = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
 var osExit = os.Exit
 
+// signAdhoc seals the bundle with an ad-hoc signature; a variable so a test
+// can observe it without codesign.
+var signAdhoc = func(b appbundle.Bundle) error {
+	return b.Sign(appbundle.Signer{Identity: "-"})
+}
+
 func main() {
 	if err := RootCmd().Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, "mkdmg:", err)
@@ -47,6 +55,7 @@ func main() {
 // RootCmd is the command, driven by tests through SetArgs.
 func RootCmd() *cobra.Command {
 	var exe, version, out string
+	var adhoc bool
 	cmd := &cobra.Command{
 		Use:           "mkdmg --exe FILE --version V --out FILE.dmg",
 		Short:         "Package a notchterm executable as Notchterm.app in a .dmg",
@@ -54,7 +63,7 @@ func RootCmd() *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			sum, err := build(exe, version, out)
+			sum, err := build(exe, version, out, adhoc)
 			if err != nil {
 				return err
 			}
@@ -66,6 +75,7 @@ func RootCmd() *cobra.Command {
 	f.StringVar(&exe, "exe", "", "the built darwin executable (required)")
 	f.StringVar(&version, "version", "", "the version, for example v0.2.0 (required)")
 	f.StringVar(&out, "out", "", "the .dmg to write (required); <out>.sha256 is written beside it")
+	f.BoolVar(&adhoc, "sign", false, "seal the bundle with an ad-hoc signature (runs codesign: macOS only)")
 	return cmd
 }
 
@@ -81,7 +91,7 @@ func sequence(steps ...func() error) error {
 }
 
 // build writes the image and its checksum file and returns the checksum.
-func build(exe, version, out string) (string, error) {
+func build(exe, version, out string, adhoc bool) (string, error) {
 	switch {
 	case exe == "":
 		return "", errors.New("--exe is required")
@@ -124,6 +134,16 @@ func build(exe, version, out string) (string, error) {
 		func() (err error) { bg, err = backgroundPNG(); return },
 		func() error { return os.WriteFile(bgPath(), bg, 0o644) },
 		func() error { return os.WriteFile(volIcon(), icon, 0o644) },
+		// A bundle whose only signature is the linker's has no sealed
+		// resources (Info.plist unbound): codesign --verify refuses it and
+		// Gatekeeper may call a quarantined download damaged. Sealing it ad
+		// hoc needs codesign, hence a macOS runner.
+		func() error {
+			if !adhoc {
+				return nil
+			}
+			return signAdhoc(bundle)
+		},
 		func() error { return stamp(bundle.Path) },
 		func() error { return stampFiles(bgPath(), volIcon()) },
 		func() error { return removeIfExists(outAbs) },

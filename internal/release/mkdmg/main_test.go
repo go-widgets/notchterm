@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/go-macos/appbundle"
 )
 
 func fakeExe(t *testing.T, body string) string {
@@ -213,11 +215,38 @@ func TestEncoderFailureIsReported(t *testing.T) {
 	}
 	exe := fakeExe(t, "x")
 	dmg := filepath.Join(t.TempDir(), "a.dmg")
-	if _, err := build(exe, "v1", dmg); !errors.Is(err, boom) {
+	if _, err := build(exe, "v1", dmg, false); !errors.Is(err, boom) {
 		t.Errorf("build: %v", err)
 	}
 	if m, _ := filepath.Glob(filepath.Join(filepath.Dir(dmg), "*")); len(m) != 0 {
 		t.Errorf("a failed build left files: %v", m)
+	}
+}
+
+func TestSignFlagSealsTheBundleAndItsFailureIsReported(t *testing.T) {
+	old := signAdhoc
+	defer func() { signAdhoc = old }()
+	var sealed string
+	signAdhoc = func(b appbundle.Bundle) error {
+		sealed = filepath.Base(b.Path)
+		return nil
+	}
+	exe := fakeExe(t, "x")
+	dmg := filepath.Join(t.TempDir(), "a.dmg")
+	if _, err := build(exe, "v1", dmg, true); err != nil {
+		t.Fatal(err)
+	}
+	if sealed != "Notchterm.app" {
+		t.Errorf("sealed %q", sealed)
+	}
+	sealed = ""
+	if _, err := build(exe, "v1", dmg, false); err != nil || sealed != "" {
+		t.Errorf("without --sign: err %v, sealed %q", err, sealed)
+	}
+	boom := errors.New("codesign down")
+	signAdhoc = func(appbundle.Bundle) error { return boom }
+	if _, err := build(exe, "v1", dmg, true); !errors.Is(err, boom) {
+		t.Errorf("sign failure: %v", err)
 	}
 }
 
@@ -227,7 +256,7 @@ func TestBuildFailsWhenTheOutputDirectoryCannotBeMade(t *testing.T) {
 	if err := os.WriteFile(blocker, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := build(exe, "v1", filepath.Join(blocker, "sub", "a.dmg")); err == nil {
+	if _, err := build(exe, "v1", filepath.Join(blocker, "sub", "a.dmg"), false); err == nil {
 		t.Fatal("accepted an output below a regular file")
 	}
 }
