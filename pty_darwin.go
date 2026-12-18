@@ -1,7 +1,6 @@
 package notchterm
 
 import (
-	"errors"
 	"os"
 	"os/exec"
 	"syscall"
@@ -19,42 +18,30 @@ const (
 	tiocPtyGName = 0x40807453
 )
 
+// ptmxPath is a variable so tests can point it at a device that is not a pty.
+var ptmxPath = "/dev/ptmx"
+
 // openPty returns the master side and the path of the slave.
 func openPty() (master *os.File, slave string, err error) {
-	fd, err := unix.Open("/dev/ptmx", unix.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
+	fd, err := unix.Open(ptmxPath, unix.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, "", err
-	}
-	if err = ioctlNone(fd, tiocPtyGrant); err == nil {
-		err = ioctlNone(fd, tiocPtyUnlk)
 	}
 	var name [128]byte
-	if err == nil {
-		_, _, e := unix.Syscall(unix.SYS_IOCTL, uintptr(fd), tiocPtyGName, uintptr(unsafe.Pointer(&name[0])))
-		if e != 0 {
-			err = e
+	for _, r := range []struct {
+		req uintptr
+		arg unsafe.Pointer
+	}{{tiocPtyGrant, nil}, {tiocPtyUnlk, nil}, {tiocPtyGName, unsafe.Pointer(&name[0])}} {
+		if _, _, e := unix.Syscall(unix.SYS_IOCTL, uintptr(fd), r.req, uintptr(r.arg)); e != 0 {
+			unix.Close(fd)
+			return nil, "", e
 		}
-	}
-	if err != nil {
-		unix.Close(fd)
-		return nil, "", err
 	}
 	n := 0
 	for n < len(name) && name[n] != 0 {
 		n++
 	}
-	if n == 0 {
-		unix.Close(fd)
-		return nil, "", errors.New("notchterm: empty slave name")
-	}
 	return os.NewFile(uintptr(fd), "/dev/ptmx"), string(name[:n]), nil
-}
-
-func ioctlNone(fd int, req uintptr) error {
-	if _, _, e := unix.Syscall(unix.SYS_IOCTL, uintptr(fd), req, 0); e != 0 {
-		return e
-	}
-	return nil
 }
 
 // setWinsize applies TIOCSWINSZ so the shell sees the panel's size.

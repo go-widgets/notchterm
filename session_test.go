@@ -46,6 +46,51 @@ func TestResizeReachesShell(t *testing.T) {
 	waitRow(t, s, "30 100")
 }
 
+func TestPtyFailures(t *testing.T) {
+	old := ptmxPath
+	defer func() { ptmxPath = old }()
+	for _, p := range []string{"/nonexistent/ptmx", "/dev/null"} {
+		ptmxPath = p
+		if _, _, err := openPty(); err == nil {
+			t.Fatalf("%s accepted as a pty", p)
+		}
+		if _, err := NewSession([]string{"/bin/sh"}, nil, 80, 24, nil); err == nil {
+			t.Fatalf("%s: session started", p)
+		}
+	}
+	if _, err := startShell("/nonexistent/tty", []string{"/bin/sh"}, nil, 80, 24); err == nil {
+		t.Fatal("missing slave accepted")
+	}
+	if _, err := startShell("/dev/null", []string{"/bin/sh"}, nil, 80, 24); err == nil {
+		t.Fatal("non-tty slave accepted")
+	}
+	ptmxPath = old
+	if _, err := NewSession([]string{"/nonexistent/shell"}, nil, 80, 24, nil); err == nil {
+		t.Fatal("missing shell accepted")
+	}
+}
+
+func TestResizeBoundsAndClose(t *testing.T) {
+	s, err := NewSession([]string{"/bin/sh"}, []string{"PS1=$ "}, 80, 24, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range [][2]int{{0, 1}, {1, 0}, {MaxDim + 1, 1}, {1, MaxDim + 1}} {
+		if s.Resize(d[0], d[1]) == nil {
+			t.Fatalf("%v accepted", d)
+		}
+	}
+	if s.Resize(MaxDim, MaxDim) != nil || s.Resize(1, 1) != nil {
+		t.Fatal("limits refused")
+	}
+	s.Close()
+	select {
+	case <-s.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("reader did not stop after Close")
+	}
+}
+
 func TestBounds(t *testing.T) {
 	for _, d := range [][2]int{{0, 1}, {1, 0}, {MaxDim + 1, 1}, {1, MaxDim + 1}} {
 		if _, err := NewSession([]string{"/bin/sh"}, nil, d[0], d[1], nil); err == nil {
