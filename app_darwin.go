@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-macos/hotkey"
 	"github.com/go-macos/notch"
@@ -95,7 +96,7 @@ func Run(cfg Config, log io.Writer) error {
 	}
 	hk, err := register(combo, nil)
 	if err != nil {
-		a.sess.Close()
+		a.close() // also stops watch from respawning the shell
 		return fmt.Errorf("notchterm: hot key %s: %w", cfg.Hotkey, err)
 	}
 	defer hk.Close()
@@ -506,6 +507,10 @@ func (a *app) handle(code uint16, flags uint64, chars string, equiv bool) bool {
 		_ = s.SendKey(act.Key, act.Mod)
 	case SendText:
 		_ = s.SendText(act.Rune, act.Mod)
+		_, n := utf8.DecodeRuneInString(chars)
+		for _, r := range chars[n:] { // a composed key can yield several runes
+			_ = s.SendText(r, 0)
+		}
 	default:
 		return equiv // swallow an unknown Command shortcut, leave nothing to beep
 	}

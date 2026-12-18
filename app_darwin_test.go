@@ -486,6 +486,16 @@ func TestOptionComposedCharacterReachesTheShell(t *testing.T) {
 	})
 }
 
+func TestDeadKeyCompositionAndSeveralRunesReachTheShell(t *testing.T) {
+	a := newTestApp(t, testConfig())
+	onMain(t, a.toggle)
+	// AZERTY ^ then e: the second event holds "êx" (two runes) and no modifier.
+	onMain(t, func() { a.key(keyEvent(14, 0, "êx", "e"), false) })
+	eventually(t, "both runes to be echoed", func() bool {
+		return strings.Contains(a.screenText(), "êx")
+	})
+}
+
 func TestRestartClosesTheDeadSession(t *testing.T) {
 	a := newTestApp(t, testConfig())
 	old := get(t, func() *Session { return a.sess })

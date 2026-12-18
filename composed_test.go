@@ -31,7 +31,8 @@ func TestComposed(t *testing.T) {
 		wantChars string
 		wantFlags uint64
 	}{
-		{"plain", 0, flagShift, "base", flagShift},
+		{"dead key composition", 0, 0, "composed", 0},
+		{"shift", 0, flagShift, "composed", flagShift},
 		{"option composes", 0, flagOption, "composed", 0},
 		{"option and shift", 0, flagOption | flagShift, "composed", flagShift},
 		{"control wins", 0, flagOption | flagControl, "base", flagOption | flagControl},
