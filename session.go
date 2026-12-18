@@ -90,9 +90,6 @@ func (s *Session) Write(p []byte) (int, error) { return s.master.Write(p) }
 // Resize changes the model, and only if that succeeded the pty size
 // (TIOCSWINSZ), so the two never disagree. It fails after Close.
 func (s *Session) Resize(cols, rows int) error {
-	if !validSize(cols, rows) {
-		return errSize
-	}
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()

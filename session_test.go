@@ -114,7 +114,7 @@ func TestResizeBoundsAndClose(t *testing.T) {
 	if err := s.Resize(80, 24); !errors.Is(err, os.ErrClosed) {
 		t.Fatalf("Resize after Close: %v", err)
 	}
-	if err := s.Close(); !errors.Is(err, os.ErrClosed) {
+	if err := s.Close(); err != os.ErrClosed {
 		t.Fatalf("second Close: %v", err)
 	}
 }
@@ -124,6 +124,34 @@ func TestResizeBoundsAndClose(t *testing.T) {
 var badSizes = [][2]int{{0, 1}, {1, 0}, {-1, 1}, {1, -1},
 	{vt.MaxCols + 1, 1}, {1, vt.MaxRows + 1}, {80, 501}, {80, 600}, {80, 1000}, {1001, 24},
 	{math.MinInt, 1}, {1, math.MinInt}, {math.MaxInt, 1}, {1, math.MaxInt}, {65537, 65537}}
+
+func TestEmptyArgv(t *testing.T) {
+	for _, a := range [][]string{nil, {}} {
+		s, err := NewSession(a, nil, 80, 24, nil)
+		if s != nil || err == nil || err.Error() != "notchterm: empty command" {
+			t.Fatalf("%v: %v %v", a, s, err)
+		}
+	}
+}
+
+func TestSetWinsizeGuards(t *testing.T) {
+	m, _, err := openPty()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range [][2]int{{0, 1}, {1, 0}, {-1, 1}, {1, -1}, {0x10000, 1}, {1, 0x10000}, {math.MaxInt, 1}} {
+		if err := setWinsize(m, d[0], d[1]); !errors.Is(err, syscall.EINVAL) {
+			t.Fatalf("%v: %v", d, err)
+		}
+	}
+	if err := setWinsize(nil, 80, 24); !errors.Is(err, os.ErrInvalid) {
+		t.Fatalf("nil file: %v", err)
+	}
+	m.Close()
+	if err := setWinsize(m, 80, 24); err == nil || err.Error() != "use of closed file" {
+		t.Fatalf("closed file: %v", err)
+	}
+}
 
 func TestRefusedResizeLeavesShellAndModel(t *testing.T) {
 	s, err := NewSession([]string{"/bin/sh"}, []string{"PS1=$ "}, 80, 24, nil)
