@@ -1,0 +1,4 @@
+github.com/go-widgets/vt v0.1.0 h1:tq4ZHDz/cRhN4jdDOPnf8Wtx1B3dBOAzaJxuaMKQnD8=
+github.com/go-widgets/vt v0.1.0/go.mod h1:LrJPcjjyXsFefAkVoWE5UPF1NLPgO4KE7lMv4/4EQgU=
+golang.org/x/sys v0.51.0 h1:GiQbI5SIsPK6ijvHbEJTccHfVpu1NeUOzk2I0ojkU/s=
+golang.org/x/sys v0.51.0/go.mod h1:hNLxWAXmnKAxqDtdwIYC4bM9oQPEecfsnNMuSxOs3og=
