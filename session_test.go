@@ -1,7 +1,9 @@
 package notchterm
 
 import (
+	"errors"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -58,11 +60,20 @@ func TestPtyFailures(t *testing.T) {
 			t.Fatalf("%s: session started", p)
 		}
 	}
-	if _, err := startShell("/nonexistent/tty", []string{"/bin/sh"}, nil, 80, 24); err == nil {
-		t.Fatal("missing slave accepted")
+	// Each refusal must carry its own cause, not a later step's.
+	ptmxPath = "/nonexistent/ptmx"
+	if _, err := NewSession([]string{"/bin/sh"}, nil, 80, 24, nil); !errors.Is(err, syscall.ENOENT) {
+		t.Fatalf("missing ptmx: %v", err)
 	}
-	if _, err := startShell("/dev/null", []string{"/bin/sh"}, nil, 80, 24); err == nil {
-		t.Fatal("non-tty slave accepted")
+	ptmxPath = "/dev/null"
+	if _, err := NewSession([]string{"/bin/sh"}, nil, 80, 24, nil); !errors.Is(err, syscall.ENOTTY) {
+		t.Fatalf("non-pty ptmx: %v", err)
+	}
+	if _, err := startShell("/nonexistent/tty", []string{"/bin/sh"}, nil, 80, 24); !errors.Is(err, syscall.ENOENT) {
+		t.Fatalf("missing slave: %v", err)
+	}
+	if _, err := startShell("/dev/null", []string{"/bin/sh"}, nil, 80, 24); !errors.Is(err, syscall.ENOTTY) {
+		t.Fatalf("non-tty slave: %v", err)
 	}
 	ptmxPath = old
 	if _, err := NewSession([]string{"/nonexistent/shell"}, nil, 80, 24, nil); err == nil {
