@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"os/signal"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -57,16 +58,18 @@ type app struct {
 	cols    int
 	rows    int
 
-	screen notch.Screen
-	shown  Geometry
-	pn     *Panel
-	esc    EscTwice
-	ticks  bool
+	earPanel *notch.Panel
+	screen   notch.Screen
+	shown    Geometry
+	pn       *Panel
+	esc      EscTwice
+	ticks    bool
 
 	colors map[RGB]objc.ID
 	attrs  map[styleKey]objc.ID
 
-	dirty atomic.Bool
+	dirty  atomic.Bool
+	closed atomic.Bool
 }
 
 var theApp *app
@@ -82,37 +85,17 @@ func (a *app) logf(format string, args ...any) {
 // thread (runtime.LockOSThread in an init function): AppKit and the hot key
 // are delivered there.
 func Run(cfg Config, log io.Writer) error {
-	if err := cfg.Validate(); err != nil {
-		return err
-	}
 	combo, err := ParseHotkey(cfg.Hotkey)
 	if err != nil {
 		return err
 	}
-	if err := objc.Load(objc.AppKit, objc.Foundation); err != nil {
-		return err
-	}
-	if objc.App() == 0 {
-		return errors.New("notchterm: no NSApplication")
-	}
-	a := &app{cfg: cfg, log: log, th: DefaultTheme, pn: NewPanel(),
-		colors: map[RGB]objc.ID{}, attrs: map[styleKey]objc.ID{},
-		esc: EscTwice{Window: 400 * time.Millisecond}}
-	theApp = a
-	a.pn.ReduceMotion = cfg.NoMotion || reduceMotion()
-	if err := a.build(); err != nil {
-		return err
-	}
-	sess, err := NewSession(cfg.Argv(os.Getenv), HostEnv(), a.cols, a.rows, a.onData)
+	a, err := newApp(cfg, log)
 	if err != nil {
 		return err
 	}
-	a.sess = sess
-	go a.watch(sess)
-
-	hk, err := hotkey.Register(combo, nil)
+	hk, err := register(combo, nil)
 	if err != nil {
-		sess.Close()
+		a.sess.Close()
 		return fmt.Errorf("notchterm: hot key %s: %w", cfg.Hotkey, err)
 	}
 	defer hk.Close()
@@ -132,9 +115,56 @@ func Run(cfg Config, log io.Writer) error {
 	if cfg.Ear {
 		go a.ear()
 	}
-	objc.RunApp(policyAccessory)
-	a.sess.Close()
+	runApp(policyAccessory)
+	a.close()
 	return nil
+}
+
+// Seams: the tests replace them to reach the refusals AppKit never produces.
+var (
+	loadFrameworks = func() error { return objc.Load(objc.AppKit, objc.Foundation) }
+	appHandle      = objc.App
+	register       = hotkey.Register
+	runApp         = objc.RunApp
+	listScreens    = notch.Screens
+	newNotch       = notch.New
+)
+
+// newApp validates the configuration and builds the window and the shell,
+// without registering anything global.
+func newApp(cfg Config, log io.Writer) (*app, error) {
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	if err := loadFrameworks(); err != nil {
+		return nil, err
+	}
+	if appHandle() == 0 {
+		return nil, errors.New("notchterm: no NSApplication")
+	}
+	a := &app{cfg: cfg, log: log, th: DefaultTheme, pn: NewPanel(),
+		colors: map[RGB]objc.ID{}, attrs: map[styleKey]objc.ID{},
+		esc: EscTwice{Window: 400 * time.Millisecond}}
+	theApp = a
+	a.pn.ReduceMotion = cfg.NoMotion || reduceMotion()
+	if err := a.build(); err != nil {
+		return nil, err
+	}
+	sess, err := NewSession(cfg.Argv(os.Getenv), HostEnv(), a.cols, a.rows, a.onData)
+	if err != nil {
+		return nil, err
+	}
+	a.sess = sess
+	go a.watch(sess)
+	return a, nil
+}
+
+func (a *app) close() {
+	a.closed.Store(true)
+	a.sess.Close()
+	if a.earPanel != nil {
+		a.earPanel.Close()
+	}
 }
 
 // reduceMotion reads the Accessibility "Reduce motion" setting.
@@ -147,7 +177,7 @@ func reduceMotion() bool {
 // the toggle (the notch library has no ear-click event, so the body is the
 // way to reach the panel without the keyboard).
 func (a *app) ear() {
-	p, err := notch.New(notch.Options{
+	p, err := newNotch(notch.Options{
 		Left:    notch.Icon{Name: "terminal", Description: "Terminal"},
 		Body:    notch.Menu{Items: []notch.MenuItem{{Title: "Toggle terminal", Do: func() { objc.DispatchMain(a.toggle) }}, {Title: "Quit notchterm", Do: objc.StopApp}}},
 		Trigger: notch.TriggerClick,
@@ -156,14 +186,14 @@ func (a *app) ear() {
 		a.logf("no notch ear: %v", err)
 		return
 	}
-	_ = p
+	a.earPanel = p
 }
 
 // watch restarts the shell when it exits, so the panel is never dead.
 func (a *app) watch(s *Session) {
 	<-s.Done()
 	objc.DispatchMain(func() {
-		if a.sess != s {
+		if a.closed.Load() || a.sess != s {
 			return
 		}
 		ns, err := NewSession(a.cfg.Argv(os.Getenv), HostEnv(), a.cols, a.rows, a.onData)
@@ -200,27 +230,42 @@ func (a *app) color(c RGB) objc.ID {
 	return id
 }
 
+// fontCandidates lists, in order, how to obtain the font: the named one, then
+// the system monospaced font, then the user's fixed-pitch font. A variable so
+// that the tests can leave AppKit with nothing to offer.
+var fontCandidates = func(name string, size float64) []func() objc.ID {
+	nsFont := objc.ClassID("NSFont")
+	return []func() objc.ID{
+		func() objc.ID {
+			if name == "" {
+				return 0
+			}
+			return nsFont.Send(objc.Sel("fontWithName:size:"), objc.NSString(name), size)
+		},
+		func() objc.ID { return nsFont.Send(objc.Sel("monospacedSystemFontOfSize:weight:"), size, 0.0) },
+		func() objc.ID { return nsFont.Send(objc.Sel("userFixedPitchFontOfSize:"), size) },
+	}
+}
+
+// firstFont returns the first non-nil font the makers yield, or 0.
+func firstFont(makers []func() objc.ID) objc.ID {
+	for _, mk := range makers {
+		if f := mk(); f != 0 {
+			return f
+		}
+	}
+	return 0
+}
+
 func (a *app) buildFonts() error {
-	f := objc.ID(0)
-	if a.cfg.FontName != "" {
-		f = objc.ClassID("NSFont").Send(objc.Sel("fontWithName:size:"), objc.NSString(a.cfg.FontName), a.cfg.FontSize)
-	}
-	if f == 0 {
-		f = objc.ClassID("NSFont").Send(objc.Sel("monospacedSystemFontOfSize:weight:"), a.cfg.FontSize, 0.0)
-	}
-	if f == 0 {
-		f = objc.ClassID("NSFont").Send(objc.Sel("userFixedPitchFontOfSize:"), a.cfg.FontSize)
-	}
+	f := firstFont(fontCandidates(a.cfg.FontName, a.cfg.FontSize))
 	if f == 0 {
 		return errors.New("notchterm: no monospaced font")
 	}
 	fm := objc.ClassID("NSFontManager").Send(objc.Sel("sharedFontManager"))
 	conv := func(base objc.ID, trait int) objc.ID {
-		g := fm.Send(objc.Sel("convertFont:toHaveTrait:"), base, trait)
-		if g == 0 {
-			return base
-		}
-		return g
+		// NSFontManager hands back the font itself when it has no such trait.
+		return fm.Send(objc.Sel("convertFont:toHaveTrait:"), base, trait)
 	}
 	a.fonts[0] = f
 	a.fonts[1] = conv(f, traitBold)
@@ -237,7 +282,12 @@ func (a *app) buildFonts() error {
 	lh := objc.Send[float64](lm, objc.Sel("defaultLineHeightForFont:"), f)
 	lm.Send(objc.Sel("release"))
 	a.cw, a.ch = sz.Width, math.Ceil(lh)
-	if a.cw <= 0 || a.ch <= 0 {
+	return checkMetrics(a.cw, a.ch)
+}
+
+// checkMetrics refuses a font whose cell has no area: the grid would be empty.
+func checkMetrics(cw, ch float64) error {
+	if cw <= 0 || ch <= 0 {
 		return errors.New("notchterm: unusable font metrics")
 	}
 	return nil
@@ -249,7 +299,7 @@ func nsRect(x, y, w, h float64) objc.NSRect {
 
 // mainScreen returns the display carrying the menu bar.
 func mainScreen() (notch.Screen, error) {
-	ss, err := notch.Screens()
+	ss, err := listScreens()
 	if err != nil {
 		return notch.Screen{}, err
 	}
@@ -270,6 +320,33 @@ func (a *app) frameOf(g Geometry) objc.NSRect {
 	return nsRect(f.X+g.X, f.Y+f.Height-g.Y-g.H, g.W, g.H)
 }
 
+var registerClass = objc.RegisterClass
+
+var (
+	classOnce             = new(sync.Once)
+	panelClass, viewClass objc.Class
+	classErr              error
+)
+
+// nativeClasses registers the two AppKit subclasses once per process (a name
+// can be registered only once).
+func nativeClasses() (objc.Class, objc.Class, error) {
+	classOnce.Do(func() {
+		panelClass, classErr = registerClass("NotchtermPanel", objc.GetClass("NSPanel"), []objc.MethodDef{
+			{Cmd: objc.Sel("canBecomeKeyWindow"), Fn: func(objc.ID, objc.SEL) bool { return true }},
+			{Cmd: objc.Sel("canBecomeMainWindow"), Fn: func(objc.ID, objc.SEL) bool { return false }},
+		})
+		if classErr != nil {
+			return
+		}
+		viewClass, classErr = registerClass("NotchtermTextView", objc.GetClass("NSTextView"), []objc.MethodDef{
+			{Cmd: objc.Sel("keyDown:"), Fn: func(_ objc.ID, _ objc.SEL, ev objc.ID) { theApp.key(ev, false) }},
+			{Cmd: objc.Sel("performKeyEquivalent:"), Fn: func(_ objc.ID, _ objc.SEL, ev objc.ID) bool { return theApp.key(ev, true) }},
+		})
+	})
+	return panelClass, viewClass, classErr
+}
+
 func (a *app) build() error {
 	if err := a.buildFonts(); err != nil {
 		return err
@@ -277,17 +354,7 @@ func (a *app) build() error {
 	if err := a.layoutFor(); err != nil {
 		return err
 	}
-	panelCls, err := objc.RegisterClass("NotchtermPanel", objc.GetClass("NSPanel"), []objc.MethodDef{
-		{Cmd: objc.Sel("canBecomeKeyWindow"), Fn: func(objc.ID, objc.SEL) bool { return true }},
-		{Cmd: objc.Sel("canBecomeMainWindow"), Fn: func(objc.ID, objc.SEL) bool { return false }},
-	})
-	if err != nil {
-		return err
-	}
-	viewCls, err := objc.RegisterClass("NotchtermTextView", objc.GetClass("NSTextView"), []objc.MethodDef{
-		{Cmd: objc.Sel("keyDown:"), Fn: func(_ objc.ID, _ objc.SEL, ev objc.ID) { theApp.key(ev, false) }},
-		{Cmd: objc.Sel("performKeyEquivalent:"), Fn: func(_ objc.ID, _ objc.SEL, ev objc.ID) bool { return theApp.key(ev, true) }},
-	})
+	panelCls, viewCls, err := nativeClasses()
 	if err != nil {
 		return err
 	}
@@ -295,9 +362,6 @@ func (a *app) build() error {
 	w := objc.ID(panelCls).Send(objc.Sel("alloc")).Send(
 		objc.Sel("initWithContentRect:styleMask:backing:defer:"),
 		a.frameOf(g), styleBorderless|styleNonactivating, backingBuffered, false)
-	if w == 0 {
-		return errors.New("notchterm: AppKit returned no window")
-	}
 	w.Send(objc.Sel("setReleasedWhenClosed:"), false)
 	w.Send(objc.Sel("setOpaque:"), true)
 	w.Send(objc.Sel("setBackgroundColor:"), a.color(a.th.BG))
@@ -343,9 +407,7 @@ func (a *app) toggle() {
 		// Re-read the screen: it may have changed since the last time.
 		if err := a.layoutFor(); err == nil {
 			a.tv.Send(objc.Sel("setFrameSize:"), objc.NSSize{Width: a.shown.W, Height: a.shown.H})
-			if a.sess != nil {
-				_ = a.sess.Resize(a.cols, a.rows)
-			}
+			_ = a.sess.Resize(a.cols, a.rows)
 		}
 	}
 	a.pn.Toggle(time.Now())
@@ -391,9 +453,21 @@ func (a *app) next() {
 
 // key handles one key-down (or key equivalent); it reports whether it did.
 func (a *app) key(ev objc.ID, equiv bool) bool {
-	code := objc.Send[uint16](ev, objc.Sel("keyCode"))
-	flags := objc.Send[uint64](ev, objc.Sel("modifierFlags"))
-	chars := objc.GoString(ev.Send(objc.Sel("charactersIgnoringModifiers")))
+	return a.handle(
+		objc.Send[uint16](ev, objc.Sel("keyCode")),
+		objc.Send[uint64](ev, objc.Sel("modifierFlags")),
+		objc.GoString(ev.Send(objc.Sel("charactersIgnoringModifiers"))),
+		equiv)
+}
+
+// pasteboardText is the general pasteboard's plain text ("" when none).
+func pasteboardText() string {
+	pb := objc.ClassID("NSPasteboard").Send(objc.Sel("generalPasteboard"))
+	return objc.GoString(pb.Send(objc.Sel("stringForType:"), objc.NSString("public.utf8-plain-text")))
+}
+
+// handle is key without the event: the code, modifier flags and characters.
+func (a *app) handle(code uint16, flags uint64, chars string, equiv bool) bool {
 	act := Translate(code, chars, flags)
 	s := a.sess
 	if equiv && flags&flagCommand == 0 {
@@ -403,22 +477,15 @@ func (a *app) key(ev objc.ID, equiv bool) bool {
 	case Copy:
 		a.tv.Send(objc.Sel("copy:"), objc.ID(0))
 	case Paste:
-		pb := objc.ClassID("NSPasteboard").Send(objc.Sel("generalPasteboard"))
-		if text := objc.GoString(pb.Send(objc.Sel("stringForType:"), objc.NSString("public.utf8-plain-text"))); text != "" && s != nil {
-			_ = s.Paste([]byte(text))
-		}
+		_ = s.Paste([]byte(pasteboardText()))
 	case Hide:
 		if a.pn.Wanted() {
 			a.toggle()
 		}
 	case SendKey:
-		if s != nil {
-			_ = s.SendKey(act.Key, act.Mod)
-		}
+		_ = s.SendKey(act.Key, act.Mod)
 	case SendText:
-		if s != nil {
-			_ = s.SendText(act.Rune, act.Mod)
-		}
+		_ = s.SendText(act.Rune, act.Mod)
 	default:
 		return equiv // swallow an unknown Command shortcut, leave nothing to beep
 	}
@@ -468,7 +535,7 @@ func (a *app) style(s Span) objc.ID {
 
 func (a *app) redraw() {
 	a.dirty.Store(false)
-	if a.sess == nil || !a.pn.Visible() {
+	if !a.pn.Visible() {
 		return
 	}
 	var rows [][]Span
