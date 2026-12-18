@@ -72,8 +72,9 @@ func TestPtyFailures(t *testing.T) {
 	if _, err := startShell("/nonexistent/tty", []string{"/bin/sh"}, nil, 80, 24); !errors.Is(err, syscall.ENOENT) {
 		t.Fatalf("missing slave: %v", err)
 	}
-	if _, err := startShell("/dev/null", []string{"/bin/sh"}, nil, 80, 24); !errors.Is(err, syscall.ENODEV) {
-		t.Fatalf("non-tty slave: %v", err)
+	// The shell must not even be launched when the window size cannot be set.
+	if cmd, err := startShell("/dev/null", []string{"/bin/sh"}, nil, 80, 24); !errors.Is(err, syscall.ENODEV) || cmd != nil {
+		t.Fatalf("non-tty slave: %v, %v", cmd, err)
 	}
 	ptmxPath = old
 	if _, err := NewSession([]string{"/nonexistent/shell"}, nil, 80, 24, nil); err == nil {
