@@ -2,16 +2,12 @@ github.com/ebitengine/purego v0.11.3 h1:OB+JLpdm7ioymhyA+6s5kbb/uOuYycAgL8NNTFc5
 github.com/ebitengine/purego v0.11.3/go.mod h1:DCHPP08djqhNSoTfImcnHYQRZmd0qhakvrozqaEYhGQ=
 github.com/go-hamadryad/hamadryad v0.18.0 h1:+ZkIk58JeeC7EsLFjz3y5af2PcS0Jg/c0Ps8aHN+SG8=
 github.com/go-hamadryad/hamadryad v0.18.0/go.mod h1:FkgUwFwWMpFbXM/ddrqUSHN+T59F9Y3/0neSiE0tE00=
-github.com/go-macos/appkit v0.10.0 h1:63fF49tfMl/MvH5xAjjahtEoi3ykADwgMp9Fh22D17M=
-github.com/go-macos/appkit v0.10.0/go.mod h1:EoLrMkUybBO4mnp/XiEXrR5+BiaZ8Ns592THdUiw44M=
 github.com/go-macos/hotkey v0.5.0 h1:aHvRQCgZLmTVUnBKGRkW0Go7c6JrvWDRm146g1nOBag=
 github.com/go-macos/hotkey v0.5.0/go.mod h1:f2hW8saXMK7f/JhWQThMLHwki+TJwliB2IuOalp0RbQ=
 github.com/go-macos/notch v0.1.1 h1:sr2sQ2x7sZ4eHGOov47oehoF4cj3nTh2arbMoQJLGLk=
 github.com/go-macos/notch v0.1.1/go.mod h1:j1FCIexO3EHHt3b2PT/dpFq+JT4Zw7zyA6cpXGIhCS0=
 github.com/go-macos/objc v0.13.0 h1:c7dvIpoHa94F8LSol0fXuf58nv++vwen9Z89jEfxAWw=
 github.com/go-macos/objc v0.13.0/go.mod h1:ao+SmTFBrkZdP+488hFTrSFvCtJ36McKKhNNOlcFXrQ=
-github.com/go-widgets/vt v0.2.1 h1:eGUlv7NmvGYK3dnob5uxhkpQZUQOe+rXv4lAFNb0deY=
-github.com/go-widgets/vt v0.2.1/go.mod h1:LrJPcjjyXsFefAkVoWE5UPF1NLPgO4KE7lMv4/4EQgU=
 github.com/go-widgets/vt v0.3.0 h1:dp3mjdAwyP9YvgNyo9Z7eG1wNpbyAka/o9yJrW/g58o=
 github.com/go-widgets/vt v0.3.0/go.mod h1:LrJPcjjyXsFefAkVoWE5UPF1NLPgO4KE7lMv4/4EQgU=
 golang.org/x/sys v0.51.0 h1:GiQbI5SIsPK6ijvHbEJTccHfVpu1NeUOzk2I0ojkU/s=
