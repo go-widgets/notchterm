@@ -9,22 +9,32 @@ import (
 	"os"
 	"os/exec"
 	"sync"
+	"time"
 
 	"github.com/go-widgets/vt"
 )
 
-// MaxDim bounds the terminal size so a hostile or buggy size request cannot
-// allocate an unbounded grid.
-const MaxDim = 1000
+var errSize = errors.New("notchterm: size out of range")
+
+// validSize bounds the terminal by the model's own limits (vt.MaxCols,
+// vt.MaxRows), so a hostile or buggy size request cannot allocate an
+// unbounded grid and the model and the pty always agree.
+func validSize(cols, rows int) bool {
+	return cols >= 1 && rows >= 1 && cols <= vt.MaxCols && rows <= vt.MaxRows
+}
 
 // Session is a shell on a pty whose output is parsed into a vt.Term.
 type Session struct {
-	mu     sync.Mutex
+	mu     sync.Mutex // the model and closed
+	closed bool
 	term   *vt.Term
 	master *os.File
 	cmd    *exec.Cmd
 	done   chan struct{}
 	onData func()
+
+	cb  sync.RWMutex // held for reading around onData; Close takes it to fence
+	off bool         // no more onData, under cb
 }
 
 // NewSession starts argv (e.g. the login shell, "-l") on a new pty of
@@ -34,8 +44,9 @@ func NewSession(argv, env []string, cols, rows int, onData func()) (*Session, er
 	if len(argv) == 0 {
 		return nil, errors.New("notchterm: empty command")
 	}
-	if cols < 1 || rows < 1 || cols > MaxDim || rows > MaxDim {
-		return nil, errors.New("notchterm: size out of range")
+	term := vt.New(cols, rows)
+	if !validSize(cols, rows) || term == nil {
+		return nil, errSize
 	}
 	master, slave, err := openPty()
 	if err != nil {
@@ -46,7 +57,7 @@ func NewSession(argv, env []string, cols, rows int, onData func()) (*Session, er
 		master.Close()
 		return nil, err
 	}
-	s := &Session{term: vt.New(cols, rows), master: master, cmd: cmd, done: make(chan struct{}), onData: onData}
+	s := &Session{term: term, master: master, cmd: cmd, done: make(chan struct{}), onData: onData}
 	go s.pump()
 	go func() { cmd.Wait() }()
 	return s, nil
@@ -61,9 +72,11 @@ func (s *Session) pump() {
 			s.mu.Lock()
 			s.term.Write(buf[:n])
 			s.mu.Unlock()
-			if s.onData != nil {
+			s.cb.RLock()
+			if !s.off && s.onData != nil {
 				s.onData()
 			}
+			s.cb.RUnlock()
 		}
 		if err != nil {
 			return
@@ -74,14 +87,22 @@ func (s *Session) pump() {
 // Write sends keyboard input to the shell.
 func (s *Session) Write(p []byte) (int, error) { return s.master.Write(p) }
 
-// Resize changes the model and the pty size (TIOCSWINSZ).
+// Resize changes the model, and only if that succeeded the pty size
+// (TIOCSWINSZ), so the two never disagree. It fails after Close.
 func (s *Session) Resize(cols, rows int) error {
-	if cols < 1 || rows < 1 || cols > MaxDim || rows > MaxDim {
-		return errors.New("notchterm: size out of range")
+	if !validSize(cols, rows) {
+		return errSize
 	}
 	s.mu.Lock()
-	s.term.Resize(cols, rows)
+	if s.closed {
+		s.mu.Unlock()
+		return os.ErrClosed
+	}
+	ok := s.term.Resize(cols, rows)
 	s.mu.Unlock()
+	if !ok {
+		return errSize
+	}
 	return setWinsize(s.master, cols, rows)
 }
 
@@ -102,11 +123,28 @@ func (s *Session) Row(y int) string {
 // Done is closed when the shell's output ended.
 func (s *Session) Done() <-chan struct{} { return s.done }
 
-// Close hangs the shell up and releases the pty.
+// Close hangs the shell up and releases the pty. When it returns, onData is
+// not running and will not run again (so onData must not call Close), and the
+// reader has stopped unless a process that kept the slave open holds it for
+// more than two seconds. Later calls return os.ErrClosed.
 func (s *Session) Close() error {
-	err := s.master.Close()
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return os.ErrClosed
+	}
+	s.closed = true
+	s.mu.Unlock()
+	s.cb.Lock()
+	s.off = true
+	s.cb.Unlock()
 	if s.cmd.Process != nil {
 		s.cmd.Process.Kill()
+	}
+	err := s.master.Close()
+	select {
+	case <-s.done:
+	case <-time.After(2 * time.Second):
 	}
 	return err
 }

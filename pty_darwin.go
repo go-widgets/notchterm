@@ -21,6 +21,12 @@ const (
 // ptmxPath is a variable so tests can point it at a device that is not a pty.
 var ptmxPath = "/dev/ptmx"
 
+// ptyIoctl is a variable so tests can fail each of the three requests.
+var ptyIoctl = func(fd, req uintptr, arg unsafe.Pointer) syscall.Errno {
+	_, _, e := unix.Syscall(unix.SYS_IOCTL, fd, req, uintptr(arg))
+	return e
+}
+
 // openPty returns the master side and the path of the slave.
 func openPty() (master *os.File, slave string, err error) {
 	fd, err := unix.Open(ptmxPath, unix.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
@@ -32,7 +38,7 @@ func openPty() (master *os.File, slave string, err error) {
 		req uintptr
 		arg unsafe.Pointer
 	}{{tiocPtyGrant, nil}, {tiocPtyUnlk, nil}, {tiocPtyGName, unsafe.Pointer(&name[0])}} {
-		if _, _, e := unix.Syscall(unix.SYS_IOCTL, uintptr(fd), r.req, uintptr(r.arg)); e != 0 {
+		if e := ptyIoctl(uintptr(fd), r.req, r.arg); e != 0 {
 			unix.Close(fd)
 			return nil, "", e
 		}
@@ -45,9 +51,27 @@ func openPty() (master *os.File, slave string, err error) {
 }
 
 // setWinsize applies TIOCSWINSZ so the shell sees the panel's size.
+// The descriptor is used inside SyscallConn().Control, which holds a reference
+// on it: a concurrent Close waits, and a closed file is an error, so the
+// ioctl can never reach a descriptor number that was closed and reused (f.Fd()
+// gives no such guarantee). The caller bounds cols and rows by vt's limits,
+// which fit a uint16.
 func setWinsize(f *os.File, cols, rows int) error {
-	return unix.IoctlSetWinsize(int(f.Fd()), unix.TIOCSWINSZ,
-		&unix.Winsize{Row: uint16(rows), Col: uint16(cols)})
+	if cols < 1 || rows < 1 || cols > 0xffff || rows > 0xffff {
+		return unix.EINVAL
+	}
+	rc, err := f.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var ioerr error
+	if err := rc.Control(func(fd uintptr) {
+		ioerr = unix.IoctlSetWinsize(int(fd), unix.TIOCSWINSZ,
+			&unix.Winsize{Row: uint16(rows), Col: uint16(cols)})
+	}); err != nil {
+		return err
+	}
+	return ioerr
 }
 
 // startShell runs argv on the slave as a session leader with it as the
