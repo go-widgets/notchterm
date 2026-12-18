@@ -1,0 +1,57 @@
+name: release
+
+# A published release gets Notchterm.app, packaged as a drag-to-install .dmg for
+# each architecture, and a SHA-256 beside each. Pure Go end to end
+# (CGO_ENABLED=0, purego) with no secret beyond the job's own GITHUB_TOKEN. It
+# runs on macOS only because sealing the bundle ad hoc needs codesign: with just
+# the linker's signature on the executable, `codesign --verify` refuses the
+# bundle (Info.plist unbound). There is no Developer ID, so the README says what
+# Gatekeeper asks of the person installing it. No .pkg yet: go-macos/apppkg has
+# no release.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'existing release tag to (re)build the assets for, e.g. v0.2.0'
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  dmg:
+    name: dmg
+    runs-on: macos-latest
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.5'
+      - name: build one image per architecture
+        run: |
+          set -eu
+          mkdir -p dist
+          for arch in arm64 amd64; do
+            CGO_ENABLED=0 GOOS=darwin GOARCH="$arch" go build -trimpath -buildvcs=false \
+              -ldflags "-s -w -X main.version=${TAG}" -o "dist/notchterm-${arch}" ./cmd/notchterm
+            go run ./internal/release/mkdmg --exe "dist/notchterm-${arch}" --version "${TAG}" \
+              --sign --out "dist/Notchterm-${TAG}-${arch}.dmg"
+            rm "dist/notchterm-${arch}"
+          done
+          ls -l dist
+      - name: attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${TAG}" dist/* --clobber --repo "${GITHUB_REPOSITORY}"
