@@ -1,0 +1,5 @@
+go test fuzz v1
+uint16(65535)
+uint64(18446744073709551615)
+string("\xff\xf7\x00")
+string("\xef\x9c\x80")

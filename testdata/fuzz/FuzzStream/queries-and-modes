@@ -1,0 +1,5 @@
+go test fuzz v1
+[]byte("\x1b[c\x1b[6n\x1b[>c\x1b[5n\x1b[?6n\x1bZ\x1b[?1049h\x1b[?25l\x1b[?2004h\x1b[?1000;1006h\x1b[?1049l")
+uint8(1)
+uint8(10)
+uint8(5)
