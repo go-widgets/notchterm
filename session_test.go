@@ -2,6 +2,7 @@ package notchterm
 
 import (
 	"errors"
+	"math"
 	"strings"
 	"syscall"
 	"testing"
@@ -87,7 +88,8 @@ func TestResizeBoundsAndClose(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, d := range [][2]int{{0, 1}, {1, 0}, {MaxDim + 1, 1}, {1, MaxDim + 1}} {
+	for _, d := range [][2]int{{0, 1}, {1, 0}, {-1, 1}, {1, -1}, {MaxDim + 1, 1}, {1, MaxDim + 1},
+		{math.MinInt, 1}, {1, math.MinInt}, {math.MaxInt, 1}, {1, math.MaxInt}, {65537, 65537}} {
 		if s.Resize(d[0], d[1]) == nil {
 			t.Fatalf("%v accepted", d)
 		}
@@ -104,7 +106,8 @@ func TestResizeBoundsAndClose(t *testing.T) {
 }
 
 func TestBounds(t *testing.T) {
-	for _, d := range [][2]int{{0, 1}, {1, 0}, {MaxDim + 1, 1}, {1, MaxDim + 1}} {
+	for _, d := range [][2]int{{0, 1}, {1, 0}, {-1, 1}, {1, -1}, {MaxDim + 1, 1}, {1, MaxDim + 1},
+		{math.MinInt, 1}, {1, math.MinInt}, {math.MaxInt, 1}, {1, math.MaxInt}, {65537, 65537}} {
 		if _, err := NewSession([]string{"/bin/sh"}, nil, d[0], d[1], nil); err == nil {
 			t.Fatalf("%v accepted", d)
 		}
