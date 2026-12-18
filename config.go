@@ -34,20 +34,15 @@ const keyGrave hotkey.Key = 0x32
 // ParseHotkey reads a combination like hotkey.ParseCombo, and also accepts
 // the grave key ("`", "grave", "backtick") after a "+".
 func ParseHotkey(s string) (hotkey.Combo, error) {
-	if c, err := hotkey.ParseCombo(s); err == nil {
-		return c, nil
-	}
-	i := strings.LastIndex(s, "+")
-	if i < 0 {
-		return hotkey.ParseCombo(s)
-	}
-	switch strings.ToLower(strings.TrimSpace(s[i+1:])) {
-	case "`", "grave", "backtick":
-		m, err := hotkey.ParseModifier(s[:i])
-		if err != nil {
-			return hotkey.Combo{}, err
+	if i := strings.LastIndex(s, "+"); i >= 0 {
+		switch strings.ToLower(strings.TrimSpace(s[i+1:])) {
+		case "`", "grave", "backtick":
+			m, err := hotkey.ParseModifier(s[:i])
+			if err != nil {
+				return hotkey.Combo{}, err
+			}
+			return hotkey.Combo{Key: keyGrave, Mods: m}, nil
 		}
-		return hotkey.Combo{Key: keyGrave, Mods: m}, nil
 	}
 	return hotkey.ParseCombo(s)
 }
