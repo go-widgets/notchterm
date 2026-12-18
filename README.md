@@ -21,10 +21,12 @@ each image.
 
 The app is signed **ad hoc**: there is no Apple Developer ID and no
 notarization, by decision. macOS therefore warns that it cannot check the app
-for malware. The first time, right-click `Notchterm` in Applications, choose
-**Open**, then **Open** again in the dialog. If you prefer the command line,
-`xattr -d com.apple.quarantine /Applications/Notchterm.app` does the same.
-Compare the image with its `.sha256` before you do either.
+for malware. Compare the image with its `.sha256` first. Then open
+`Notchterm` once (it is refused), go to **System Settings > Privacy &
+Security**, scroll to the Security section and choose **Open Anyway** (on
+macOS 14 and earlier, right-click the app and choose **Open** works too). From
+the command line,
+`xattr -dr com.apple.quarantine /Applications/Notchterm.app` does the same.
 
 There is no `.pkg` installer yet: it waits for the first release of
 [go-macos/apppkg](https://github.com/go-macos/apppkg).
