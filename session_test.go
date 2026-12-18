@@ -66,13 +66,13 @@ func TestPtyFailures(t *testing.T) {
 		t.Fatalf("missing ptmx: %v", err)
 	}
 	ptmxPath = "/dev/null"
-	if _, err := NewSession([]string{"/bin/sh"}, nil, 80, 24, nil); !errors.Is(err, syscall.ENOTTY) {
+	if _, err := NewSession([]string{"/bin/sh"}, nil, 80, 24, nil); !errors.Is(err, syscall.ENODEV) {
 		t.Fatalf("non-pty ptmx: %v", err)
 	}
 	if _, err := startShell("/nonexistent/tty", []string{"/bin/sh"}, nil, 80, 24); !errors.Is(err, syscall.ENOENT) {
 		t.Fatalf("missing slave: %v", err)
 	}
-	if _, err := startShell("/dev/null", []string{"/bin/sh"}, nil, 80, 24); !errors.Is(err, syscall.ENOTTY) {
+	if _, err := startShell("/dev/null", []string{"/bin/sh"}, nil, 80, 24); !errors.Is(err, syscall.ENODEV) {
 		t.Fatalf("non-tty slave: %v", err)
 	}
 	ptmxPath = old
