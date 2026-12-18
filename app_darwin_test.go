@@ -209,6 +209,17 @@ func TestShellExitRestartsAndStaleWatchIsIgnored(t *testing.T) {
 	}
 }
 
+func TestNoRestartAfterTheAppIsClosed(t *testing.T) {
+	a := newTestApp(t, testConfig())
+	cur := get(t, func() *Session { return a.sess })
+	onMain(t, a.close)
+	go a.watch(cur) // the shell is gone, but the app is closing: no new shell
+	time.Sleep(restartBackoff + 400*time.Millisecond)
+	if get(t, func() *Session { return a.sess }) != cur {
+		t.Fatal("a closed app started a new shell")
+	}
+}
+
 func TestShellRestartFailureIsLogged(t *testing.T) {
 	var log bytes.Buffer
 	var a *app
