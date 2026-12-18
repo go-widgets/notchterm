@@ -421,11 +421,81 @@ func TestUnusableMetricsRefused(t *testing.T) {
 func TestFirstFontOrder(t *testing.T) {
 	var calls []int
 	mk := func(i int, id objc.ID) func() objc.ID { return func() objc.ID { calls = append(calls, i); return id } }
-	if f := firstFont([]func() objc.ID{mk(0, 0), mk(1, 7), mk(2, 9)}); f != 7 || len(calls) != 2 {
-		t.Fatalf("got %d after %v", f, calls)
+	if f, err := firstFont([]func() objc.ID{mk(0, 0), mk(1, 7), mk(2, 9)}); f != 7 || err != nil || len(calls) != 2 {
+		t.Fatalf("got %d, %v after %v", f, err, calls)
 	}
-	if firstFont(nil) != 0 {
+	if f, err := firstFont(nil); f != 0 || err == nil {
 		t.Fatal("empty list gave a font")
+	}
+	if f, err := firstFont([]func() objc.ID{mk(3, 0)}); f != 0 || err == nil {
+		t.Fatal("a nil font was accepted")
+	}
+}
+
+func TestEmptyFontNameYieldsNoFont(t *testing.T) {
+	if f := get(t, func() objc.ID { return fontCandidates("", 12)[0]() }); f != 0 {
+		t.Fatalf("an empty name produced font %d", f)
+	}
+	if f := get(t, func() objc.ID { return fontCandidates("Menlo", 12)[0]() }); f == 0 {
+		t.Fatal("Menlo not found")
+	}
+}
+
+func TestColorCacheIsConsulted(t *testing.T) {
+	a := newTestApp(t, testConfig())
+	c := RGB{7, 8, 9}
+	onMain(t, func() { a.colors[c] = 0x1234 })
+	if got := get(t, func() objc.ID { return a.color(c) }); got != 0x1234 {
+		t.Fatalf("the cache was bypassed: %#x", got)
+	}
+}
+
+func TestMainScreenReturnsTheListError(t *testing.T) {
+	old := listScreens
+	defer func() { listScreens = old }()
+	boom := errors.New("boom")
+	listScreens = func() ([]notch.Screen, error) { return []notch.Screen{{Index: 0}}, boom }
+	if _, err := mainScreen(); !errors.Is(err, boom) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestNewAppReturnsTheClassError(t *testing.T) {
+	oldOnce, oldReg := classOnce, registerClass
+	oldP, oldV, oldE := panelClass, viewClass, classErr
+	defer func() { classOnce, registerClass, panelClass, viewClass, classErr = oldOnce, oldReg, oldP, oldV, oldE }()
+	classOnce = new(sync.Once)
+	registerClass = func(string, objc.Class, []objc.MethodDef) (objc.Class, error) {
+		return 0, errors.New("class refused")
+	}
+	var err error
+	onMain(t, func() { _, err = newApp(testConfig(), nil) })
+	if err == nil || !strings.Contains(err.Error(), "class refused") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestRunStopsBeforeTheHotKeyOnARefusal(t *testing.T) {
+	oldRun, oldReg := runApp, register
+	defer func() { runApp, register = oldRun, oldReg }()
+	registered := false
+	register = func(hotkey.Combo, *hotkey.Options) (*hotkey.Hotkey, error) {
+		registered = true
+		return nil, errors.New("not reached")
+	}
+	runApp = func(int) {}
+	bad := testConfig()
+	bad.Hotkey = "nonsense+"
+	var err error
+	onMain(t, func() { err = Run(bad, nil) })
+	if err == nil || registered {
+		t.Fatalf("a bad hot key went on: %v, registered %v", err, registered)
+	}
+	noShell := testConfig()
+	noShell.Shell = "/nonexistent/shell"
+	onMain(t, func() { err = Run(noShell, nil) })
+	if err == nil || registered || strings.Contains(err.Error(), "not reached") {
+		t.Fatalf("an unusable app went on: %v, registered %v", err, registered)
 	}
 }
 

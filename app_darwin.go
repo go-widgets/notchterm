@@ -237,9 +237,6 @@ var fontCandidates = func(name string, size float64) []func() objc.ID {
 	nsFont := objc.ClassID("NSFont")
 	return []func() objc.ID{
 		func() objc.ID {
-			if name == "" {
-				return 0
-			}
 			return nsFont.Send(objc.Sel("fontWithName:size:"), objc.NSString(name), size)
 		},
 		func() objc.ID { return nsFont.Send(objc.Sel("monospacedSystemFontOfSize:weight:"), size, 0.0) },
@@ -247,21 +244,26 @@ var fontCandidates = func(name string, size float64) []func() objc.ID {
 	}
 }
 
-// firstFont returns the first non-nil font the makers yield, or 0.
-func firstFont(makers []func() objc.ID) objc.ID {
+// firstFont returns the first non-nil font the makers yield, or an error.
+func firstFont(makers []func() objc.ID) (objc.ID, error) {
 	for _, mk := range makers {
 		if f := mk(); f != 0 {
-			return f
+			return f, nil
 		}
 	}
-	return 0
+	return 0, errors.New("notchterm: no monospaced font")
 }
 
 func (a *app) buildFonts() error {
-	f := firstFont(fontCandidates(a.cfg.FontName, a.cfg.FontSize))
-	if f == 0 {
-		return errors.New("notchterm: no monospaced font")
+	f, err := firstFont(fontCandidates(a.cfg.FontName, a.cfg.FontSize))
+	if err == nil {
+		err = a.variants(f)
 	}
+	return err
+}
+
+// variants derives the bold and italic fonts from f and measures the cell.
+func (a *app) variants(f objc.ID) error {
 	fm := objc.ClassID("NSFontManager").Send(objc.Sel("sharedFontManager"))
 	conv := func(base objc.ID, trait int) objc.ID {
 		// NSFontManager hands back the font itself when it has no such trait.
