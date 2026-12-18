@@ -62,6 +62,9 @@ func TestWriteAllRefusals(t *testing.T) {
 // A shell that is not reading must not block Paste: the main thread feeds it.
 func TestPasteToANonReadingShellReturns(t *testing.T) {
 	s, err := NewSession([]string{"/bin/sh", "-c", "stty raw -echo; sleep 5"}, HostEnv(), 80, 24, nil)
+	if errors.Is(err, errors.ErrUnsupported) {
+		t.Skip("no pty on this platform")
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
