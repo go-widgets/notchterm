@@ -189,9 +189,18 @@ func (a *app) ear() {
 	a.earPanel = p
 }
 
+// restartBackoff is how long a shell must have lived before it is restarted
+// without a pause.
+var restartBackoff = 500 * time.Millisecond
+
 // watch restarts the shell when it exits, so the panel is never dead.
 func (a *app) watch(s *Session) {
+	born := time.Now()
 	<-s.Done()
+	if time.Since(born) < restartBackoff { // a shell that dies at once must not spin
+		time.Sleep(restartBackoff)
+	}
+	s.Close() // the dead session's pty master and goroutines, off the main thread
 	objc.DispatchMain(func() {
 		if a.closed.Load() || a.sess != s {
 			return
@@ -220,9 +229,18 @@ func rgbColor(c RGB) objc.ID {
 		float64(c.R)/255, float64(c.G)/255, float64(c.B)/255, 1.0)
 }
 
+// maxColors bounds the colour cache.
+const maxColors = 1024
+
 func (a *app) color(c RGB) objc.ID {
 	if id, ok := a.colors[c]; ok {
 		return id
+	}
+	if len(a.colors) >= maxColors { // truecolor output can mint endless colours
+		for key, old := range a.colors {
+			old.Send(objc.Sel("release"))
+			delete(a.colors, key)
+		}
 	}
 	id := rgbColor(c)
 	id.Send(objc.Sel("retain"))
@@ -455,11 +473,11 @@ func (a *app) next() {
 
 // key handles one key-down (or key equivalent); it reports whether it did.
 func (a *app) key(ev objc.ID, equiv bool) bool {
-	return a.handle(
-		objc.Send[uint16](ev, objc.Sel("keyCode")),
-		objc.Send[uint64](ev, objc.Sel("modifierFlags")),
+	code := objc.Send[uint16](ev, objc.Sel("keyCode"))
+	chars, flags := Composed(code, objc.Send[uint64](ev, objc.Sel("modifierFlags")),
 		objc.GoString(ev.Send(objc.Sel("charactersIgnoringModifiers"))),
-		equiv)
+		objc.GoString(ev.Send(objc.Sel("characters"))))
+	return a.handle(code, flags, chars, equiv)
 }
 
 // pasteboardText is the general pasteboard's plain text ("" when none).

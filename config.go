@@ -91,17 +91,34 @@ func (c Config) Argv(getenv func(string) string) []string {
 	return []string{sh, "-l"}
 }
 
-// Env is the shell's environment: the parent's, with TERM set to the
-// terminal the model emulates.
+// hostVars name the variables of the terminal or multiplexer that launched
+// notchterm: they describe that host, not this terminal, and would mislead
+// the shell (a TMUX pointing at another session, an iTerm session id).
+var hostVars = []string{"TERM=", "COLORTERM=", "TERM_PROGRAM=", "TERM_PROGRAM_VERSION=", "TERM_SESSION_ID=",
+	"TMUX=", "TMUX_PANE=", "STY=", "ITERM_SESSION_ID=", "ITERM_PROFILE=", "KITTY_WINDOW_ID=", "WEZTERM_PANE=",
+	"GHOSTTY_RESOURCES_DIR=", "WT_SESSION=", "VTE_VERSION="}
+
+// Env is the shell's environment: the parent's, without the variables of the
+// terminal that launched notchterm, with TERM set to the terminal the model
+// emulates.
 func Env(environ []string) []string {
 	out := make([]string, 0, len(environ)+2)
 	for _, e := range environ {
-		if strings.HasPrefix(e, "TERM=") || strings.HasPrefix(e, "COLORTERM=") {
+		if isHostVar(e) {
 			continue
 		}
 		out = append(out, e)
 	}
 	return append(out, "TERM=xterm-256color", "COLORTERM=truecolor")
+}
+
+func isHostVar(e string) bool {
+	for _, p := range hostVars {
+		if strings.HasPrefix(e, p) {
+			return true
+		}
+	}
+	return false
 }
 
 // HostEnv is Env of this process.

@@ -32,6 +32,7 @@ type Session struct {
 	cmd    *exec.Cmd
 	done   chan struct{}
 	onData func()
+	out    chan []byte // keyboard input, written by one goroutine
 
 	cb  sync.RWMutex // held for reading around onData; Close takes it to fence
 	off bool         // no more onData, under cb
@@ -57,7 +58,8 @@ func NewSession(argv, env []string, cols, rows int, onData func()) (*Session, er
 		master.Close()
 		return nil, err
 	}
-	s := &Session{term: term, master: master, cmd: cmd, done: make(chan struct{}), onData: onData}
+	s := &Session{term: term, master: master, cmd: cmd, done: make(chan struct{}), onData: onData,
+		out: make(chan []byte, inputQueue)}
 	// Answers to the stream's queries (DA1, DSR...) are queued and written by
 	// a goroutine: the callback runs inside Write and must never block.
 	replies := make(chan []byte, replyQueue)
@@ -71,6 +73,8 @@ func NewSession(argv, env []string, cols, rows int, onData func()) (*Session, er
 		for {
 			select {
 			case b := <-replies:
+				master.Write(b)
+			case b := <-s.out:
 				master.Write(b)
 			case <-s.done:
 				return
@@ -153,12 +157,40 @@ func (s *Session) Paste(text []byte) error {
 	return s.writeAll(b)
 }
 
+// inputQueue bounds the chunks of keyboard input waiting for the shell, and
+// maxInputChunk the size of one chunk (a paste).
+const (
+	inputQueue    = 256
+	maxInputChunk = 1 << 20
+)
+
+var (
+	errInputFull = errors.New("notchterm: the shell is not reading its input")
+	errTooLarge  = errors.New("notchterm: input too large")
+)
+
+// writeAll queues b for the writer goroutine, so the caller (the AppKit main
+// thread) never blocks on a shell that stopped reading. Order is preserved; a
+// full queue drops the input and says so.
 func (s *Session) writeAll(b []byte) error {
 	if len(b) == 0 {
 		return nil
 	}
-	_, err := s.master.Write(b)
-	return err
+	if len(b) > maxInputChunk {
+		return errTooLarge
+	}
+	s.mu.Lock()
+	closed := s.closed
+	s.mu.Unlock()
+	if closed {
+		return os.ErrClosed
+	}
+	select {
+	case s.out <- append([]byte(nil), b...):
+		return nil
+	default:
+		return errInputFull
+	}
 }
 
 // Row returns row y of the model as text (trailing blanks trimmed).

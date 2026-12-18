@@ -450,6 +450,72 @@ func TestEmptyFontNameYieldsNoFont(t *testing.T) {
 	}
 }
 
+// keyEvent builds a real key-down NSEvent.
+func keyEvent(code uint16, flags uint64, chars, ignoring string) objc.ID {
+	return objc.ClassID("NSEvent").Send(
+		objc.Sel("keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:"),
+		uint64(10), objc.NSPoint{}, flags, float64(0), int64(0), objc.ID(0),
+		objc.NSString(chars), objc.NSString(ignoring), false, code)
+}
+
+func TestOptionComposedCharacterReachesTheShell(t *testing.T) {
+	a := newTestApp(t, testConfig())
+	// AZERTY: Option+L types "|"; charactersIgnoringModifiers is "l".
+	ev := keyEvent(37, flagOption, "|", "l")
+	if ev == 0 {
+		t.Fatal("no NSEvent was built")
+	}
+	if got := get(t, func() string { return objc.GoString(ev.Send(objc.Sel("characters"))) }); got != "|" {
+		t.Fatalf("the event holds %q", got)
+	}
+	onMain(t, a.toggle) // a hidden panel is not redrawn
+	onMain(t, func() { a.key(ev, false) })
+	eventually(t, "the composed character to be echoed", func() bool {
+		return strings.Contains(a.screenText(), "|")
+	})
+}
+
+func TestRestartClosesTheDeadSession(t *testing.T) {
+	a := newTestApp(t, testConfig())
+	old := get(t, func() *Session { return a.sess })
+	a.typeText(t, "exit")
+	eventually(t, "the shell to be replaced", func() bool {
+		return a.sess != old
+	})
+	if err := old.Close(); !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("the dead session was left open: %v", err)
+	}
+}
+
+func TestShellThatDiesAtOnceIsRestartedWithABackoff(t *testing.T) {
+	old := restartBackoff
+	defer func() { restartBackoff = old }()
+	restartBackoff = 400 * time.Millisecond
+	a := newTestApp(t, testConfig())
+	first := get(t, func() *Session { return a.sess })
+	start := time.Now()
+	a.typeText(t, "exit")
+	eventually(t, "the shell to be replaced", func() bool {
+		return a.sess != first
+	})
+	if d := time.Since(start); d < 300*time.Millisecond {
+		t.Fatalf("restarted after %v, the backoff was skipped", d)
+	}
+}
+
+func TestColorCacheIsBounded(t *testing.T) {
+	a := newTestApp(t, testConfig())
+	n := get(t, func() int {
+		for i := 0; i < 3*maxColors; i++ {
+			a.color(RGB{uint8(i), uint8(i >> 8), 1})
+		}
+		return len(a.colors)
+	})
+	if n > maxColors {
+		t.Fatalf("the colour cache holds %d entries", n)
+	}
+}
+
 func TestColorCacheIsConsulted(t *testing.T) {
 	a := newTestApp(t, testConfig())
 	c := RGB{7, 8, 9}

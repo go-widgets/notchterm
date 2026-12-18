@@ -61,6 +61,18 @@ func ModFromFlags(flags uint64) vt.Mod {
 	return m
 }
 
+// Composed picks the text and modifiers of a key-down. Option composes
+// characters (AZERTY's | [ ] { } ~ \, dead keys), as Ghostty's default
+// macos-option-as-alt=false does: with Option alone (no Control, no Command)
+// the composed characters replace the base ones and Alt is not reported. A
+// dead key has no composed characters yet and yields "" (ignored).
+func Composed(keyCode uint16, flags uint64, ignoring, composed string) (string, uint64) {
+	if _, special := macKeys[keyCode]; special || flags&flagOption == 0 || flags&(flagControl|flagCommand) != 0 {
+		return ignoring, flags
+	}
+	return composed, flags &^ flagOption
+}
+
 // Translate decides what a key-down means. chars is the event's
 // charactersIgnoringModifiers (so Option and Control do not compose), keyCode
 // the virtual key code, flags the modifier flags.
