@@ -4,12 +4,12 @@ go 1.27.5
 
 require (
 	github.com/go-hamadryad/hamadryad v0.18.0
-	github.com/go-macos/appbundle v0.6.0
+	github.com/go-macos/appbundle v0.7.0
 	github.com/go-macos/appdmg v0.4.0
-	github.com/go-macos/hotkey v0.5.0
-	github.com/go-macos/notch v0.1.1
+	github.com/go-macos/hotkey v0.12.0
+	github.com/go-macos/notch v0.2.0
 	github.com/go-macos/objc v0.13.0
-	github.com/go-widgets/vt v0.3.0
+	github.com/go-widgets/vt v0.5.0
 	golang.org/x/sys v0.51.0
 )
 
