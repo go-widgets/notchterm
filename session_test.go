@@ -276,3 +276,30 @@ func TestBounds(t *testing.T) {
 		t.Fatal("empty command accepted")
 	}
 }
+
+// The shell asks for the state of ANSI mode 20 (CSI 20 $ p); the session
+// writes the model's answer back on the pty. The tty echoes the answer, so
+// the screen shows its tail: the model draws nothing for the answer
+// ESC[20;2$y, but the line editor of /bin/sh takes ESC[2 and inserts the rest,
+// "0;2$y", which is "mode 20 is known and reset"; vt v0.3.0 answered "0;0$y",
+// not recognised.
+func TestSessionAnswersModeQuery(t *testing.T) {
+	s, err := NewSession([]string{"/bin/sh"}, []string{"PS1=$ ", "TERM=xterm-256color"}, 80, 24, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err := s.Write([]byte("printf '\\033[20$p'\n")); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		for y := 0; y < 24; y++ {
+			if strings.Contains(s.Row(y), "0;2$y") {
+				return
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("no answer 0;2$y on screen; row1=%q row2=%q", s.Row(1), s.Row(2))
+}
