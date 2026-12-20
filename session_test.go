@@ -279,9 +279,10 @@ func TestBounds(t *testing.T) {
 
 // The shell asks for the state of ANSI mode 20 (CSI 20 $ p); the session
 // writes the model's answer back on the pty. The tty echoes the answer, so
-// the screen shows its tail (the escape and its first digits are consumed by
-// the model as a sequence): "0;2$y" is "mode 20 is known and reset", where vt
-// v0.3.0 answered "0;0$y", not recognised.
+// the screen shows its tail: the model draws nothing for the answer
+// ESC[20;2$y, but the line editor of /bin/sh takes ESC[2 and inserts the rest,
+// "0;2$y", which is "mode 20 is known and reset"; vt v0.3.0 answered "0;0$y",
+// not recognised.
 func TestSessionAnswersModeQuery(t *testing.T) {
 	s, err := NewSession([]string{"/bin/sh"}, []string{"PS1=$ ", "TERM=xterm-256color"}, 80, 24, nil)
 	if err != nil {
