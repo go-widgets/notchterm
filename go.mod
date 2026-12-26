@@ -9,7 +9,7 @@ require (
 	github.com/go-macos/hotkey v0.12.0
 	github.com/go-macos/notch v0.2.0
 	github.com/go-macos/objc v0.13.0
-	github.com/go-widgets/vt v0.6.2
+	github.com/go-widgets/vt v0.6.8
 	golang.org/x/sys v0.51.0
 )
 
