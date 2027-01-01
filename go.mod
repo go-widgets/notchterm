@@ -3,7 +3,7 @@ module github.com/go-widgets/notchterm
 go 1.27.5
 
 require (
-	github.com/go-hamadryad/hamadryad v0.19.0
+	github.com/go-hamadryad/hamadryad v0.19.2
 	github.com/go-macos/appbundle v0.7.0
 	github.com/go-macos/appdmg v0.4.0
 	github.com/go-macos/hotkey v0.12.0
